@@ -14,6 +14,9 @@ Usage:
 Notes:
   - Only data-manifest.json's required/optional items are exported; input photo
     sets and intermediate artifacts are excluded.
+  - Large raw photo sets (the `udisk/` directory) are NEVER included: rejected
+    before copying, ignored during directory traversal, and the finished
+    directory AND archive are validated (the build fails loudly on violation).
   - source_images/ is downsampled from the workspace symlinks (never dereferenced
     at full size).
   - BUILD_INFO.json contains NO local absolute paths (the bundle is shareable).
@@ -22,6 +25,7 @@ import argparse
 import json
 import shutil
 import sys
+import zipfile
 from pathlib import Path
 
 SHELL = Path(__file__).resolve().parent.parent
@@ -29,9 +33,28 @@ W = SHELL.parent                       # local main workspace (analysis outputs)
 MANIFEST = json.loads((SHELL/'data-manifest.json').read_text(encoding='utf-8'))
 DEFAULT_OUT = W/'runtime_data'
 MARKER = 'BUILD_INFO.json'
+DEFAULT_PAGE = MANIFEST.get('default_page', 'photo_verdicts.html')
+
+# Directory names that must never appear in the published directory or archive.
+# `udisk` holds the full-size raw photo set and is handled separately by the
+# operator; bundling it would make the deliverable far too large.
+FORBIDDEN_NAMES = tuple(sorted(set(
+    ['udisk'] + [p.strip('/').lower() for p in MANIFEST.get('excluded_paths', []) if p.strip('/')]
+)))
+REQUIRED_MARKERS = ('index.html', 'defects_3d.json', DEFAULT_PAGE,
+                    'photo_verdicts_data.json')
+
+
+def is_forbidden(value):
+    """True if any forbidden name occurs anywhere in the given path string."""
+    s = str(value).lower()
+    return any(f in s for f in FORBIDDEN_NAMES)
 
 
 def copy_item(src_rel, out, dry):
+    if is_forbidden(src_rel):
+        print(f'  SKIP (excluded)  {src_rel}')
+        return 0
     src = W/src_rel
     dst = out/src_rel.rstrip('/')
     if not src.exists():
@@ -46,8 +69,11 @@ def copy_item(src_rel, out, dry):
     if src.is_dir():
         if dst.exists():
             shutil.rmtree(dst)
+        # symlinks=False dereferences links; the ignore patterns below prevent
+        # any huge external raw-photo tree from being pulled in by name.
         shutil.copytree(src, dst, symlinks=False,
-                        ignore=shutil.ignore_patterns('*.bak_*', '__pycache__', '.thumb_cache'))
+                        ignore=shutil.ignore_patterns('*.bak_*', '__pycache__',
+                                                     '.thumb_cache', '*udisk*'))
     else:
         shutil.copy2(src, dst)
     n = sum(1 for p in dst.rglob('*') if p.is_file()) if dst.is_dir() else 1
@@ -61,8 +87,9 @@ def downsample_photos(out, max_width, dry):
     if not src_dir.exists():
         print('  MISSING source_images/'); return 0
     if dry:
-        print(f'  WOULD DOWNSAMPLE 220 photos to <= {max_width}px -> {dst_dir}')
-        return 220
+        n = sum(1 for _ in src_dir.glob('*.JPG'))
+        print(f'  WOULD DOWNSAMPLE {n} photos to <= {max_width}px -> {dst_dir}')
+        return n
     from PIL import Image
     dst_dir.mkdir(parents=True, exist_ok=True)
     n = 0
@@ -83,6 +110,50 @@ def downsample_photos(out, max_width, dry):
     return n
 
 
+def validate(out):
+    """Fail the build if the export contains anything that must not ship."""
+    problems = []
+    for p in out.rglob('*'):
+        rel = str(p.relative_to(out))
+        if is_forbidden(rel):
+            problems.append(f'forbidden path present: {rel}')
+        if p.is_symlink():
+            problems.append(f'symlink present: {rel}')
+    for name in REQUIRED_MARKERS:
+        if not (out/name).is_file():
+            problems.append(f'missing required file: {name}')
+    info = (out/MARKER).read_text(encoding='utf-8')
+    if str(W) in info or str(Path.home()) in info:
+        problems.append(f'{MARKER} contains a local absolute path')
+    if problems:
+        print('\nVALIDATION FAILED — nothing published:')
+        for x in problems[:20]:
+            print('  -', x)
+        if len(problems) > 20:
+            print(f'  ... and {len(problems)-20} more')
+        return False
+    print('VALIDATION PASS  (no excluded raw-photo tree, no symlinks, all markers present)')
+    return True
+
+
+def validate_zip(archive):
+    with zipfile.ZipFile(archive) as z:
+        names = z.namelist()
+        bad = [n for n in names if is_forbidden(n)]
+        symlinks = [i.filename for i in z.infolist()
+                    if ((i.external_attr >> 16) & 0o170000) == 0o120000]
+        missing = [n for n in REQUIRED_MARKERS
+                   if not any(Path(x).name == n for x in names)]
+    if bad or symlinks or missing:
+        print('\nZIP VALIDATION FAILED — removing bad archive:')
+        for x in (bad[:5] + symlinks[:5] + ['missing: ' + m for m in missing]):
+            print('  -', x)
+        Path(archive).unlink(missing_ok=True)
+        return False
+    print('ZIP VALIDATION PASS  (no excluded raw-photo tree, no symlinks, all markers present)')
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', default=str(DEFAULT_OUT))
@@ -93,8 +164,19 @@ def main():
     a = ap.parse_args()
 
     out = Path(a.out).resolve()
-    print('workspace:', W)
-    print('output    :', out)
+    print('workspace   :', W)
+    print('output      :', out)
+    print('default page:', DEFAULT_PAGE)
+    print('excluded    :', ', '.join(FORBIDDEN_NAMES), '(never bundled)')
+
+    # Pre-flight: the manifest must never request an excluded path.
+    bad_manifest = [r for r in (MANIFEST['required'] + MANIFEST['optional'])
+                    if is_forbidden(r)]
+    if bad_manifest:
+        print('ERROR: manifest lists excluded paths:', bad_manifest)
+        return 1
+    if (W/'udisk').is_symlink() or (W/'udisk').is_dir():
+        print('note: workspace udisk/ detected -> intentionally NOT exported')
 
     if out.exists() and not a.dry_run:
         if not a.force and not (out/MARKER).exists():
@@ -118,17 +200,24 @@ def main():
         (out/MARKER).write_text(json.dumps({
             'generated_by': 'export-runtime-data.py',
             'manifest': 'data-manifest.json',
+            'default_page': DEFAULT_PAGE,
+            'excluded': list(FORBIDDEN_NAMES),
             'note': 'Runtime data for the desktop viewer shell.',
         }, ensure_ascii=False, indent=2), encoding='utf-8')
         size = sum(p.stat().st_size for p in out.rglob('*') if p.is_file())
         print(f'\nTOTAL: {total} files, {size/1048576:.1f} MiB')
-        print('validation markers:',
-              (out/'index.html').exists(), (out/'defects_3d.json').exists())
+
+        # Hard gate: never publish a directory containing the raw-photo tree.
+        if not validate(out):
+            return 1
+        print('markers:', ', '.join(f'{n}={(out/n).exists()}' for n in REQUIRED_MARKERS))
 
         if a.zip:
             zp = out.parent/'runtime-data'
             archive = shutil.make_archive(str(zp), 'zip', root_dir=str(out.parent),
                                          base_dir=out.name)
+            if not validate_zip(archive):
+                return 1
             print('ZIP:', archive, f'({Path(archive).stat().st_size/1048576:.1f} MiB)')
     print('done')
     return 0

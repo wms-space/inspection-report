@@ -29,6 +29,10 @@ const MIME = {
   '.zip': 'application/zip', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8',
 };
 
+/* The full report (photo ledger) is the default landing page. Requesting the
+ * site root with a data directory configured resolves to this page. */
+const DEFAULT_PAGE = 'photo_verdicts.html';
+
 const GUIDE_HTML = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Inspection Viewer</title>
 <style>
@@ -48,7 +52,9 @@ const GUIDE_HTML = `<!DOCTYPE html>
   <p>This application is a viewer shell. It contains no inspection data.</p>
   <p>Please select the <b>runtime data directory</b> exported by the analysis
      workspace. The directory should contain <code>index.html</code>,
-     <code>defects_3d.json</code>, the 3D model and the report assets.</p>
+     <code>photo_verdicts.html</code>, <code>defects_3d.json</code>, the 3D
+     model and the report assets.</p>
+  <p>The full report (<code>photo_verdicts.html</code>) opens by default.</p>
   <button id="pick">Select runtime data directory…</button>
   <div class="msg" id="msg"></div>
 </div>
@@ -276,7 +282,7 @@ class LocalServer {
     }
 
     // static files from the user-selected data directory
-    const rel = decodeURIComponent(p === '/' ? 'index.html' : p.replace(/^\/+/, ''));
+    const rel = decodeURIComponent(p === '/' ? DEFAULT_PAGE : p.replace(/^\/+/, ''));
     const target = safeJoin(this.dataRoot, rel);
     if (!target) { res.writeHead(403); res.end('Forbidden'); return; }
     const ok = await serveStatic(res, req, target);
@@ -301,4 +307,4 @@ class LocalServer {
   stop() { return new Promise(r => this.server ? this.server.close(r) : r()); }
 }
 
-module.exports = { LocalServer, safeJoin, sanitizeAudit, GUIDE_HTML };
+module.exports = { LocalServer, safeJoin, sanitizeAudit, GUIDE_HTML, DEFAULT_PAGE };

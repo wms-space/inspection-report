@@ -15,11 +15,13 @@ let server = null;
 let baseURL = '';
 
 const PAGE = {
+  verdicts: '/photo_verdicts.html',
   dashboard: '/index.html',
   twin: '/twin_3d.html',
   report: '/auto_review_report/report.html',
-  verdicts: '/photo_verdicts.html',
 };
+// The full report (photo ledger) is the default landing page.
+const DEFAULT_PAGE = PAGE.verdicts;
 
 function loadState(paths) {
   try { return JSON.parse(fs.readFileSync(paths.windowStateFile, 'utf-8')); }
@@ -36,7 +38,8 @@ function isDataDir(dir) {
   if (!dir) return false;
   try {
     return fs.existsSync(path.join(dir, 'index.html')) &&
-           fs.existsSync(path.join(dir, 'defects_3d.json'));
+           fs.existsSync(path.join(dir, 'defects_3d.json')) &&
+           fs.existsSync(path.join(dir, 'photo_verdicts.html'));
   } catch (_) { return false; }
 }
 
@@ -49,12 +52,12 @@ async function chooseDataDir(paths) {
   const dir = r.filePaths[0];
   if (!isDataDir(dir)) {
     dialog.showMessageBox(win, { type: 'warning', message: 'Invalid data directory',
-      detail: 'The folder must contain index.html and defects_3d.json.', buttons: ['OK'] });
+      detail: 'The folder must contain index.html, defects_3d.json and photo_verdicts.html.', buttons: ['OK'] });
     return false;
   }
   const root = writeDataRoot(paths, dir);
   if (server) server.setDataRoot(root);
-  if (win) win.loadURL(baseURL + PAGE.dashboard);
+  if (win) win.loadURL(baseURL + DEFAULT_PAGE);
   return true;
 }
 
@@ -64,10 +67,10 @@ function buildMenu(paths) {
     {
       label: 'View',
       submenu: [
+        { label: 'Full Report (default)', click: go(PAGE.verdicts) },
         { label: '2D Dashboard', click: go(PAGE.dashboard) },
         { label: '3D Viewer', click: go(PAGE.twin) },
         { label: 'Engineering Report', click: go(PAGE.report) },
-        { label: 'Photo Ledger', click: go(PAGE.verdicts) },
       ],
     },
     {
@@ -145,7 +148,7 @@ async function main() {
   ipcMain.handle('shell:open-data-dir', () => shell.openPath(paths.userData));
 
   Menu.setApplicationMenu(buildMenu(paths));
-  await win.loadURL(baseURL + (readDataRoot(paths) ? PAGE.dashboard : '/'));
+  await win.loadURL(baseURL + (readDataRoot(paths) ? DEFAULT_PAGE : '/'));
 
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) main(); });
   app.on('before-quit', async () => { await server.stop(); });

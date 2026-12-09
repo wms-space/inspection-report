@@ -16,7 +16,7 @@ Local analysis workspace (never published)
 User installs the shell (from GitHub Actions / local build)
   └── first launch -> folder picker -> selects runtime_data/
         └── embedded HTTP server (127.0.0.1, random port) serves:
-              index.html / 3D viewer / engineering report / photo ledger
+              full report (default) / 2D dashboard / 3D viewer / engineering report
               /api/status, /api/get_audit, /api/save_audit,
               /api/audit_version, /api/photo
 ```
@@ -54,9 +54,14 @@ generated locally and excluded by `.gitignore`.
 
 ## 3. Runtime data contract
 
-The selected directory must contain at least `index.html` and
-`defects_3d.json`; the full contract is in `data-manifest.json`
-(pages, 3D model and textures, JSON datasets, report assets, image sets).
+The selected directory must contain at least `index.html`,
+`defects_3d.json` and the full report page (`photo_verdicts.html`); the full
+contract is in `data-manifest.json` (pages, 3D model and textures, JSON
+datasets, report assets, image sets). The **full report is the default
+landing page**; the 2D dashboard, 3D viewer and engineering report stay
+available from the **View** menu, and the site root also resolves to the
+default page. Large raw photo sets (for example an `udisk/` directory) are
+never exported with the data directory — they are handled separately.
 If the directory is not configured, the app shows a built-in guide page with
 a folder picker; the choice is persisted and can be changed from the **Data**
 menu at any time.

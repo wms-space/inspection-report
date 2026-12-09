@@ -24,14 +24,14 @@ def main():
     ap.add_argument('--port', type=int, default=0)
     a = ap.parse_args()
     root = Path(a.data).resolve()
-    if not (root / 'index.html').exists():
+    if not (root / 'index.html').exists() or not (root / 'photo_verdicts.html').exists():
         raise SystemExit('invalid data directory')
     port = a.port or free_port()
     # Minimal static server: plug in the project's HTTP handler here and set
     # ROOT_DIR / AUDIT_FILE to the chosen directory and a writable state dir.
     handler = __import__('serve_report').InspectionReportHandler
     srv = ThreadingHTTPServer(('127.0.0.1', port), handler)
-    url = f'http://127.0.0.1:{port}/index.html'
+    url = f'http://127.0.0.1:{port}/photo_verdicts.html'
     print('Serving', url)
     threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

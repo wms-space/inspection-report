@@ -98,6 +98,7 @@ def main():
         for path, label, want in (
             ('/api/status', 'status API', b'"dataRoot"'),
             ('/api/get_audit', 'audit API', b'schema_version'),
+            ('/photo_verdicts.html', 'full report (default)', b'<html'),
             ('/index.html', '2D dashboard', b'<html'),
             ('/defects_3d.json', '3D entity data', b'entity_id'),
         ):
@@ -109,6 +110,13 @@ def main():
             except Exception as e:
                 print(f'  FAIL  {label}: {e}')
                 checks.append(False)
+
+        # The site root resolves to the default landing page (full report).
+        st, root_body = get(base, '/')
+        st2, report_body = get(base, '/photo_verdicts.html')
+        ok = st == 200 and root_body == report_body
+        print(f'  {"PASS" if ok else "FAIL"}  site root = default full report')
+        checks.append(ok)
 
         st, body = get(base, '/3d_reconstruction_results/textured_model.glb', timeout=30)
         ok = st == 200 and len(body) > 60*1024*1024

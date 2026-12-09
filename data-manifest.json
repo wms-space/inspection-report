@@ -2,6 +2,7 @@
   "schema_version": 1,
   "generated_for": "desktop_shell",
   "note": "Contract for the runtime data directory exported by the analysis workspace. Large raw photo sets are never bundled; the exported directory is selected by the user at launch.",
+  "default_page": "photo_verdicts.html",
   "required": [
     "index.html",
     "twin_3d.html",
@@ -37,6 +38,9 @@
     "intermediate reconstruction directories",
     "local build / dist / tmp / cache directories",
     "legacy report snapshots"
+  ],
+  "excluded_paths": [
+    "udisk/"
   ],
   "transform": {
     "source_images": "downsample linked photos to max 1600px (do not dereference full-size originals)",
