@@ -1,0 +1,304 @@
+/* server.js — in-process loopback HTTP server.
+ *
+ * The HTML pages use root-relative /api/* URLs and fetch('*.json'), so they
+ * cannot run from file://. This server keeps that contract intact while
+ * serving the user-selected runtime data directory (never bundled):
+ *   - static files         -> dataRoot (user-selected)
+ *   - /api/get_audit, /api/save_audit -> userData (writable, v2 schema only)
+ *   - /api/audit_version   -> lightweight polling for audit_sync.js
+ *   - /api/photo           -> dataRoot/source_images or dataRoot/photos,
+ *                             an optional external photo root, or a placeholder
+ *   - /api/status, /api/recompute_reports -> status / safe no-op
+ *   - no dataRoot configured -> built-in guide page
+ */
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const url = require('url');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif', '.svg': 'image/svg+xml', '.wasm': 'application/wasm',
+  '.glb': 'model/gltf-binary', '.pdf': 'application/pdf', '.tif': 'image/tiff',
+  '.zip': 'application/zip', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8',
+};
+
+const GUIDE_HTML = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Inspection Viewer</title>
+<style>
+  body{margin:0;font-family:-apple-system,"Segoe UI",sans-serif;background:#f4f7fb;color:#12233b;
+       display:flex;align-items:center;justify-content:center;height:100vh}
+  .card{background:#fff;border:1px solid #e2e9f2;border-radius:16px;padding:38px 44px;
+        max-width:520px;box-shadow:0 8px 30px rgba(18,35,59,.07)}
+  h1{font-size:20px;margin:0 0 12px;color:#0b4fa2}
+  p{font-size:13px;line-height:1.8;color:#66788f}
+  button{margin-top:18px;padding:10px 20px;border:0;border-radius:9px;background:#1f6feb;
+         color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+  button:hover{background:#0b4fa2}
+  .msg{margin-top:14px;font-size:12px;color:#b45309}
+</style></head><body>
+<div class="card">
+  <h1>Inspection Viewer</h1>
+  <p>This application is a viewer shell. It contains no inspection data.</p>
+  <p>Please select the <b>runtime data directory</b> exported by the analysis
+     workspace. The directory should contain <code>index.html</code>,
+     <code>defects_3d.json</code>, the 3D model and the report assets.</p>
+  <button id="pick">Select runtime data directory…</button>
+  <div class="msg" id="msg"></div>
+</div>
+<script>
+  document.getElementById('pick').addEventListener('click', async function () {
+    var m = document.getElementById('msg');
+    if (!window.InspectionShell || !window.InspectionShell.chooseDataDir) {
+      m.textContent = 'Desktop bridge unavailable.'; return;
+    }
+    m.textContent = 'Opening folder picker…';
+    try {
+      var ok = await window.InspectionShell.chooseDataDir();
+      if (ok) { location.reload(); }
+      else { m.textContent = 'No directory selected.'; }
+    } catch (e) { m.textContent = String(e); }
+  });
+</script></body></html>`;
+
+function safeJoin(root, rel) {
+  if (!root) return null;
+  const target = path.resolve(root, '.' + path.sep + String(rel || '').replace(/^[/\\]+/, ''));
+  const base = path.resolve(root) + path.sep;
+  return target.startsWith(base) || target === path.resolve(root) ? target : null;
+}
+
+function json(res, code, obj) {
+  const b = Buffer.from(JSON.stringify(obj));
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8',
+                        'Content-Length': b.length, 'Cache-Control': 'no-store' });
+  res.end(b);
+}
+
+function cors(res) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+}
+
+async function serveStatic(res, req, target) {
+  let st;
+  try { st = await fsp.stat(target); } catch (_) { return false; }
+  if (st.isDirectory()) target = path.join(target, 'index.html');
+  const ext = path.extname(target).toLowerCase();
+  const type = MIME[ext] || 'application/octet-stream';
+  try { st = await fsp.stat(target); } catch (_) { return false; }
+  const size = st.size;
+  const range = req.headers.range;
+  let start = 0, end = size - 1, code = 200;
+  if (range && /^bytes=(\d*)-(\d*)$/.test(range)) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (m[1]) start = parseInt(m[1], 10);
+    if (m[2]) end = Math.min(size - 1, parseInt(m[2], 10));
+    if (start > end || start >= size) {
+      res.writeHead(416, { 'Content-Range': `bytes */${size}` }); res.end(); return true;
+    }
+    code = 206;
+  }
+  const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes',
+                    'Content-Length': end - start + 1 };
+  if (code === 206) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+  if (ext === '.glb' || ext === '.wasm') headers['Cache-Control'] = 'public, max-age=3600';
+  else headers['Cache-Control'] = 'no-cache';
+  cors(res);
+  res.writeHead(code, headers);
+  if (req.method === 'HEAD') { res.end(); return true; }
+  const stream = fs.createReadStream(target, { start, end });
+  stream.on('error', () => { try { res.destroy(); } catch (_) {} });
+  stream.pipe(res);
+  return true;
+}
+
+/* ---- audit storage (v2, defect_uid-keyed) ---- */
+const EMPTY_AUDIT = () => ({
+  schema_version: 2,
+  updated_at: new Date().toISOString(),
+  reviews: {},
+  key_convention: 'defect_uid (image_000NN_dNN)',
+});
+
+function isV2(d) { return d && d.schema_version === 2 && d.reviews && typeof d.reviews === 'object'; }
+function isValidUid(k) { return /^image_\d{5}_d\d{2,}$/.test(String(k)); }
+
+function sanitizeAudit(d) {
+  if (!d || d.schema_version !== 2) return EMPTY_AUDIT();
+  const reviews = {};
+  for (const [k, v] of Object.entries(d.reviews || {})) {
+    if (!isValidUid(k) || !v || typeof v !== 'object') continue;
+    reviews[k] = {
+      defect_uid: k,
+      img_key: String(v.img_key || k.slice(0, 11)),
+      status: ['valid', 'invalid', 'corrected'].includes(v.status) ? v.status : 'valid',
+      severity: ['minor', 'moderate', 'severe'].includes(v.severity) ? v.severity : undefined,
+      label: typeof v.label === 'string' ? v.label : undefined,
+      notes: String(v.notes || ''),
+      timestamp: String(v.timestamp || new Date().toISOString()),
+    };
+  }
+  return { schema_version: 2, updated_at: new Date().toISOString(),
+           reviews, key_convention: 'defect_uid (image_000NN_dNN)' };
+}
+
+class LocalServer {
+  constructor(paths) {
+    this.paths = paths;
+    this.server = null;
+    this.port = 0;
+    this.dataRoot = null;       // user-selected runtime data directory
+    this.externalRoot = null;   // optional extra raw-photo root
+  }
+
+  async init() {
+    await fsp.mkdir(this.paths.userData, { recursive: true });
+    await fsp.mkdir(this.paths.thumbDir, { recursive: true });
+    try {
+      const s = JSON.parse(await fsp.readFile(this.paths.settingsFile, 'utf-8'));
+      if (s.dataRoot && fs.existsSync(s.dataRoot)) this.dataRoot = path.resolve(s.dataRoot);
+      if (s.externalPhotoRoot && fs.existsSync(s.externalPhotoRoot)) this.externalRoot = s.externalPhotoRoot;
+    } catch (_) { /* first run */ }
+    try { await fsp.access(this.paths.auditFile); }
+    catch (_) { await fsp.writeFile(this.paths.auditFile, JSON.stringify(EMPTY_AUDIT(), null, 2)); }
+  }
+
+  setDataRoot(dir) {
+    this.dataRoot = dir ? path.resolve(dir) : null;
+    return this.dataRoot;
+  }
+
+  async readAudit() {
+    try { const d = JSON.parse(await fsp.readFile(this.paths.auditFile, 'utf-8')); return isV2(d) ? d : EMPTY_AUDIT(); }
+    catch (_) { return EMPTY_AUDIT(); }
+  }
+
+  async writeAudit(d) {
+    const clean = sanitizeAudit(d);
+    await fsp.writeFile(this.paths.auditFile, JSON.stringify(clean, null, 2));
+    return clean;
+  }
+
+  async photoTarget(rel) {
+    // 1) runtime data directory: downsampled photos live in source_images/
+    //    (older exports used photos/) — check both, fixing the previous
+    //    mismatch that made every ledger thumbnail fall back to a placeholder.
+    if (this.dataRoot) {
+      for (const sub of ['source_images', 'photos']) {
+        const p = safeJoin(path.join(this.dataRoot, sub), rel);
+        if (p) { try { const st = await fsp.stat(p); if (st.isFile()) return p; } catch (_) {} }
+      }
+    }
+    // 2) optional external raw-photo root (user-selected, never bundled)
+    if (this.externalRoot) {
+      const ext = safeJoin(this.externalRoot, rel);
+      if (ext) { try { const st = await fsp.stat(ext); if (st.isFile()) return ext; } catch (_) {} }
+    }
+    return null;
+  }
+
+  async handle(req, res) {
+    cors(res);
+    if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+    const u = url.parse(req.url, true);
+    const p = u.pathname;
+
+    if (p === '/api/status') return json(res, 200, { status: 'ok', port: this.port,
+      packaged: this.paths.packaged, dataRoot: this.dataRoot, time: Date.now() });
+
+    if (p === '/api/get_audit') return json(res, 200, await this.readAudit());
+
+    if (p === '/api/audit_version') {
+      const d = await this.readAudit();
+      return json(res, 200, { updated_at: d.updated_at, count: Object.keys(d.reviews).length });
+    }
+
+    if (p === '/api/save_audit' && req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      let payload;
+      try { payload = JSON.parse(body || '{}'); } catch (_) { return json(res, 400, { error: 'bad json' }); }
+      const incoming = payload.reviews || {};
+      const cur = await this.readAudit();
+      const merged = Object.assign({}, cur.reviews, incoming);
+      const clean = await this.writeAudit({ schema_version: 2, reviews: merged });
+      return json(res, 200, { success: true, reviews: Object.keys(clean.reviews).length,
+                              updated_at: clean.updated_at });
+    }
+
+    if ((p === '/api/set_data_root' || p === '/api/set_photo_root') && req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      try {
+        const d = JSON.parse(body || '{}');
+        if (d.root && fs.existsSync(d.root)) {
+          if (p === '/api/set_photo_root') this.externalRoot = d.root;
+          else this.setDataRoot(d.root);
+          return json(res, 200, { success: true, root: d.root });
+        }
+      } catch (_) { /* fall through */ }
+      return json(res, 400, { error: 'invalid data root' });
+    }
+
+    if (p === '/api/recompute_reports' && req.method === 'POST') {
+      // Safe no-op: the shell never regenerates datasets.
+      return json(res, 200, { success: true, noop: true,
+        message: 'Recompute is disabled in the viewer shell.' });
+    }
+
+    if (p === '/api/photo') {
+      const rel = decodeURIComponent(u.query.rel || '');
+      const target = await this.photoTarget(rel);
+      if (!target) {
+        res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-cache' });
+        res.end('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="180">'
+          + '<rect width="100%" height="100%" fill="#eef3f9"/>'
+          + '<text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" '
+          + 'font-family="sans-serif" font-size="12" fill="#66788f">Photo not in data directory</text></svg>');
+        return;
+      }
+      return serveStatic(res, req, target);
+    }
+
+    // No data directory selected yet -> built-in guide page
+    if (!this.dataRoot) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(GUIDE_HTML);
+      return;
+    }
+
+    // static files from the user-selected data directory
+    const rel = decodeURIComponent(p === '/' ? 'index.html' : p.replace(/^\/+/, ''));
+    const target = safeJoin(this.dataRoot, rel);
+    if (!target) { res.writeHead(403); res.end('Forbidden'); return; }
+    const ok = await serveStatic(res, req, target);
+    if (!ok) { res.writeHead(404); res.end('Not found'); }
+  }
+
+  start(port = 0) {
+    this.server = http.createServer((req, res) => {
+      this.handle(req, res).catch(e => {
+        try { json(res, 500, { error: String(e && e.message || e) }); } catch (_) {}
+      });
+    });
+    return new Promise((resolve, reject) => {
+      this.server.on('error', reject);
+      this.server.listen(port, '127.0.0.1', () => {
+        this.port = this.server.address().port;
+        resolve(this.port);
+      });
+    });
+  }
+
+  stop() { return new Promise(r => this.server ? this.server.close(r) : r()); }
+}
+
+module.exports = { LocalServer, safeJoin, sanitizeAudit, GUIDE_HTML };

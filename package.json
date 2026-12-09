@@ -1,0 +1,56 @@
+{
+  "name": "inspection-report-shell",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cross-platform desktop viewer shell for inspection dashboards (Electron).",
+  "main": "src/main.js",
+  "author": {
+    "name": "inspection-report maintainers",
+    "email": "inspection-report@example.com"
+  },
+  "homepage": "https://github.com/wms-space/inspection-report",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "check": "node --check src/main.js && node --check src/server.js && node --check src/preload.js && node --check src/config.js",
+    "dist:linux": "electron-builder --linux AppImage deb tar.gz",
+    "dist:win": "electron-builder --win nsis portable",
+    "dist:mac": "electron-builder --mac dmg zip"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "org.example.inspection.viewer",
+    "productName": "Inspection Viewer",
+    "asar": true,
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": ["nsis", "portable"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    },
+    "mac": {
+      "target": ["dmg", "zip"],
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
+    },
+    "linux": {
+      "target": ["AppImage", "deb", "tar.gz"],
+      "category": "Utility;Graphics;Engineering"
+    }
+  }
+}

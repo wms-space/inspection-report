@@ -1,0 +1,17 @@
+# Generated / local-only files — never commit to the public shell repository.
+# The shell repo contains only source (~250 KB); runtime data is selected by
+# the user at launch and produced by the local analysis workspace.
+
+node_modules/
+resources/
+release/
+cross-out/
+.userdata/
+__pycache__/
+*.pyc
+*.log
+*.tar.gz
+*.zip
+.env
+.DS_Store
+Thumbs.db

@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "generated_for": "desktop_shell",
+  "note": "Contract for the runtime data directory exported by the analysis workspace. Large raw photo sets are never bundled; the exported directory is selected by the user at launch.",
+  "required": [
+    "index.html",
+    "twin_3d.html",
+    "photo_verdicts.html",
+    "webgl_diagnostic.html",
+    "auto_review_report/report.html",
+    "auto_review_report/report.md",
+    "auto_review_report/assets/",
+    "auto_review_report/assets/bbox_overlay.json",
+    "metashape_3d/REPORT.html",
+    "3d_reconstruction_results/textured_model.glb",
+    "static/",
+    "defects_3d.json",
+    "photo_verdicts_data.json",
+    "all_photo_verdicts.csv",
+    "all_tower_zones.json",
+    "annotated_defects/",
+    "source_images/",
+    "audit_reviews.json",
+    "audit_uid_map.json"
+  ],
+  "optional": [
+    "inspection_summary.json",
+    "spatial_survey_index.json",
+    "spatial_config.json",
+    "inspection_results/",
+    "3d_reconstruction_results/report.pdf",
+    "3d_reconstruction_results/cameras.json",
+    "3d_reconstruction_results/shots.geojson"
+  ],
+  "excluded": [
+    "raw photo set (external, never bundled)",
+    "intermediate reconstruction directories",
+    "local build / dist / tmp / cache directories",
+    "legacy report snapshots"
+  ],
+  "transform": {
+    "source_images": "downsample linked photos to max 1600px (do not dereference full-size originals)",
+    "photos": "optional: pre-generated thumbnails may be placed in a photos/ directory"
+  }
+}
