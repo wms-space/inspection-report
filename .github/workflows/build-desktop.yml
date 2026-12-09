@@ -68,3 +68,32 @@ jobs:
           retention-days: 3
           compression-level: 0
           if-no-files-found: warn
+
+  # Pushing a v* tag builds all four targets and publishes a GitHub Release
+  # with the installers attached, using the runner's built-in GITHUB_TOKEN.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: inspection-viewer-*
+          path: dist
+          merge-multiple: true
+
+      - name: List installers
+        run: ls -lh dist/
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" ./dist/* \
+            --repo "${{ github.repository }}" \
+            --title "Inspection Viewer ${{ github.ref_name }}" \
+            --generate-notes
