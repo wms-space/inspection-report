@@ -77,7 +77,7 @@ python3 scripts/export-runtime-data.py --zip   # in the analysis workspace
 ```
 
 GitHub Actions builds all four targets (`ubuntu-22.04`, `windows-2022`,
-`macos-13` x64, `macos-14` arm64) from this repository alone, since no data
+`macos-15-intel` x64, `macos-15` arm64) from this repository alone, since no data
 is needed at build time. Installers are unsigned by default; code-signing /
 notarization credentials can be supplied as repository secrets.
 

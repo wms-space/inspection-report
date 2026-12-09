@@ -20,8 +20,8 @@ This project is pure JavaScript with no native Node modules, so there is no
 |---|---|---|
 | `ubuntu-22.04` | linux x64 | AppImage / deb / tar.gz |
 | `windows-2022` | win x64 | NSIS `.exe` + portable |
-| `macos-13` | mac x64 | `.dmg` + `.zip` |
-| `macos-14` | mac arm64 | `.dmg` + `.zip` |
+| `macos-15-intel` | mac x64 | `.dmg` + `.zip` |
+| `macos-15` | mac arm64 | `.dmg` + `.zip` |
 
 Signing (optional):
 - macOS: `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`,
@@ -52,3 +52,9 @@ unavailable, use the `windows-2022` CI runner instead.
   repository, so it is unaffected.
 - `hardenedRuntime` is disabled by default because the CI artifacts are
   unsigned; enable it together with signing credentials for distribution.
+- Pin current macOS runner labels. The `macos-13` (Intel) and `macos-14`
+  (arm64) hosted images have been retired; jobs requesting them are cancelled
+  at queue time before any step runs (annotation: *"The configuration
+  'macos-14-arm64-us-default' is not supported"*). Use `macos-15-intel` for
+  x64 and `macos-15` for arm64. The Intel image is itself scheduled to be
+  retired after macOS 15 (fall 2027), so plan to move the x64 leg to arm64.
