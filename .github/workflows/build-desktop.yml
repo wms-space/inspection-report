@@ -49,42 +49,13 @@ jobs:
         run: npm run check
 
       - name: Build (${{ matrix.platform }} ${{ matrix.arch }})
+        # Intentionally NO signing env vars. GitHub defines an unset secret as
+        # an empty string; electron-builder treats an empty CSC_LINK as a *set*
+        # certificate (getCscLink() returns "" instead of null) and enters
+        # createKeychain() on macOS, which fails immediately. Unsigned artifacts
+        # are acceptable. To enable signing later, expose each secret as an env
+        # var only when it is non-empty (see CROSS_PLATFORM.md).
         run: npx electron-builder --${{ matrix.platform }} --${{ matrix.arch }} --publish never
-        env:
-          # Optional signing credentials (unsigned artifacts are acceptable).
-          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # TEMPORARY diagnostics — remove once the macOS build failure is fixed.
-      - name: Diagnose macOS build failure
-        if: failure() && matrix.platform == 'mac'
-        shell: bash
-        run: |
-          set +e
-          echo "::group::module resolution probe"
-          node -e "for (const m of ['dmg-license','dmg-builder','iconv-corefoundation','app-builder-lib']) { try { console.log(m + ' => ' + require.resolve(m)) } catch (e) { console.log(m + ' => MISSING (' + e.code + ')') } }"
-          echo "::endgroup::"
-          DEBUG=electron-builder npx electron-builder --mac --${{ matrix.arch }} --publish never > diag.log 2>&1
-          rc=$?
-          echo "diagnostic rerun rc=$rc"
-          txt=$(tail -60 diag.log | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
-          echo "::error::DIAG rerun_rc=$rc :%0A$txt"
-          exit 0
-
-      - name: Upload macOS diagnostic log
-        if: failure() && matrix.platform == 'mac'
-        uses: actions/upload-artifact@v4
-        with:
-          name: diag-${{ matrix.os }}-${{ matrix.arch }}
-          path: diag.log
-          retention-days: 3
-          if-no-files-found: warn
 
       # One representative installer per job keeps artifact storage small.
       # GitHub Actions artifact quotas are per-account (Free 500 MB); for full

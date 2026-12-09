@@ -23,12 +23,30 @@ This project is pure JavaScript with no native Node modules, so there is no
 | `macos-15-intel` | mac x64 | `.dmg` + `.zip` |
 | `macos-15` | mac arm64 | `.dmg` + `.zip` |
 
-Signing (optional):
+Signing (optional, **disabled by default**):
 - macOS: `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`,
   `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
 - Windows: `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`.
 
-Without credentials the builds are ad-hoc / unsigned.
+Without credentials the builds are ad-hoc / unsigned. Do **not** declare these
+as `env:` entries fed directly from secrets: an unset secret becomes an empty
+string, and electron-builder treats an empty `CSC_LINK` as a *set* certificate
+(`getCscLink()` returns `""`, not `null`), so macOS builds enter
+`createKeychain()` and fail immediately. When signing is actually needed,
+export each secret to `$GITHUB_ENV` **only when it is non-empty**, e.g.:
+
+```yaml
+- name: Export signing secrets (only when configured)
+  shell: bash
+  env:
+    IN_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+  run: |
+    if [ -n "$IN_CSC_LINK" ]; then
+      printf 'CSC_LINK=%s\n' "$IN_CSC_LINK" >> "$GITHUB_ENV"
+    fi
+```
+
+The build step itself must not receive any empty signing env vars.
 
 ## 3. Linux-host alternatives
 
