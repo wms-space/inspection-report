@@ -86,7 +86,6 @@ function buildMenu(paths) {
         { label: 'Open user data folder', click: () => shell.openPath(paths.userData) },
         { type: 'separator' },
         { label: 'Reload', role: 'reload' },
-        { label: 'Developer Tools', role: 'toggleDevTools' },
       ],
     },
     { label: 'Window', role: 'window', submenu: [
@@ -137,7 +136,15 @@ async function main() {
   win.on('close', () => saveState(paths));
   win.on('closed', () => { win = null; });
   win.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (target.startsWith(baseURL)) return { action: 'allow' };
+    // Keep every report page / asset in this window. Links asking for a new
+    // window (target="_blank" or window.open) are redirected here instead of
+    // creating another BrowserWindow. Navigate on the next tick so we never
+    // change the current page from inside the new-window callback itself.
+    if (target.startsWith(baseURL)) {
+      setImmediate(() => { if (win) win.loadURL(target); });
+      return { action: 'deny' };
+    }
+    // Genuinely external links still go to the system browser.
     shell.openExternal(target);
     return { action: 'deny' };
   });
