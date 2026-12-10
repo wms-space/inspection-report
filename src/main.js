@@ -8,7 +8,7 @@ const { app, BrowserWindow, Menu, dialog, shell, ipcMain } = require('electron')
 const path = require('path');
 const fs = require('fs');
 const { resolvePaths, readDataRoot, writeDataRoot, clearDataRoot,
-        writeExternalPhotoRoot, clearExternalPhotoRoot } = require('./config');
+        writeExternalPhotoRoot, clearExternalPhotoRoot, writeAutoPhotoRoot } = require('./config');
 const { LocalServer } = require('./server');
 
 let win = null;
@@ -76,6 +76,7 @@ async function choosePhotoDir(paths) {
   if (r.canceled || !r.filePaths[0]) return false;
   const dir = r.filePaths[0];
   const root = writeExternalPhotoRoot(paths, dir);
+  writeAutoPhotoRoot(paths, true);   // explicit choice re-enables future detection
   if (server) server.setExternalRoot(root);
   dialog.showMessageBox(win, {
     type: 'info', message: 'Original photo directory set',
@@ -110,6 +111,7 @@ function buildMenu(paths) {
         { label: 'Select original photo directory…', click: () => choosePhotoDir(paths) },
         { label: 'Clear original photo directory', click: () => {
             clearExternalPhotoRoot(paths);
+            writeAutoPhotoRoot(paths, false);   // do not re-detect until re-selected
             if (server) server.setExternalRoot(null);
           } },
         { type: 'separator' },

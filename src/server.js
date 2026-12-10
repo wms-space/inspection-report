@@ -184,8 +184,8 @@ class LocalServer {
     await fsp.mkdir(this.paths.thumbDir, { recursive: true });
     try {
       const s = JSON.parse(await fsp.readFile(this.paths.settingsFile, 'utf-8'));
-      if (s.dataRoot && fs.existsSync(s.dataRoot)) this.dataRoot = path.resolve(s.dataRoot);
       if (s.externalPhotoRoot && fs.existsSync(s.externalPhotoRoot)) this.setExternalRoot(s.externalPhotoRoot);
+      if (s.dataRoot && fs.existsSync(s.dataRoot)) this.setDataRoot(s.dataRoot);
     } catch (_) { /* first run */ }
     try { await fsp.access(this.paths.auditFile); }
     catch (_) { await fsp.writeFile(this.paths.auditFile, JSON.stringify(EMPTY_AUDIT(), null, 2)); }
@@ -193,7 +193,32 @@ class LocalServer {
 
   setDataRoot(dir) {
     this.dataRoot = dir ? path.resolve(dir) : null;
+    // Convenience default: when no photo root was chosen explicitly, look for
+    // a sibling or child `udisk` folder and use it for full-resolution photos.
+    if (this.dataRoot && !this.externalRoot) this.autoDetectExternalRoot();
     return this.dataRoot;
+  }
+
+  autoDetectExternalRoot() {
+    if (!this.dataRoot) return null;
+    try {
+      const s = JSON.parse(fs.readFileSync(this.paths.settingsFile, 'utf-8'));
+      if (s.autoPhotoRoot === false) return null;   // user opted out
+      if (s.externalPhotoRoot) return null;         // explicit choice wins
+    } catch (_) { /* no settings yet */ }
+    const candidates = [
+      path.join(this.dataRoot, 'udisk'),
+      path.join(path.dirname(this.dataRoot), 'udisk'),
+    ];
+    for (const cand of candidates) {
+      try {
+        if (fs.statSync(cand).isDirectory()) {
+          this.setExternalRoot(fs.realpathSync(cand));
+          return this.externalRoot;
+        }
+      } catch (_) { /* not a directory */ }
+    }
+    return null;
   }
 
   /** External raw-photo root. Accepts either the exact base used by the

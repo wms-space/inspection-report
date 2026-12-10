@@ -75,6 +75,13 @@ also tries one level down). This is stored as `externalPhotoRoot` in
 `userData/shell_settings.json` and is never bundled. `/api/photo?mode=thumb`
 serves a cached 320 px JPEG; `mode=full` serves the original file.
 
+**Auto-detection.** When a runtime data directory is selected and no photo
+root is configured, the shell looks for a directory named `udisk` inside the
+data directory or next to it (`<data>/udisk`, `<parent-of-data>/udisk`,
+including symlinks) and uses it automatically. Choosing a photo directory
+explicitly overrides this; **Clear original photo directory** disables the
+auto-detection until a directory is chosen again.
+
 ## 4. Build
 
 ```bash

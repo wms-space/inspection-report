@@ -76,7 +76,17 @@ function clearExternalPhotoRoot(paths) {
   fs.writeFileSync(paths.settingsFile, JSON.stringify(s, null, 2));
 }
 
+/* Whether the shell may auto-detect a sibling/child `udisk` as the photo root.
+ * Clearing the photo directory opts out until a directory is chosen again. */
+function writeAutoPhotoRoot(paths, enabled) {
+  const s = readSettings(paths);
+  if (enabled) delete s.autoPhotoRoot; else s.autoPhotoRoot = false;
+  fs.mkdirSync(paths.userData, { recursive: true });
+  fs.writeFileSync(paths.settingsFile, JSON.stringify(s, null, 2));
+}
+
 module.exports = {
   resolvePaths, readSettings, readDataRoot, writeDataRoot, clearDataRoot,
   readExternalPhotoRoot, writeExternalPhotoRoot, clearExternalPhotoRoot,
+  writeAutoPhotoRoot,
 };
