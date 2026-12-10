@@ -66,6 +66,15 @@ If the directory is not configured, the app shows a built-in guide page with
 a folder picker; the choice is persisted and can be changed from the **Data**
 menu at any time.
 
+**Full-resolution originals (optional).** The exported directory ships a
+downsampled `source_images/` set, which is enough for thumbnails and the
+report pages. To make "full photo" links resolve to the originals, use
+**Data → Select original photo directory…** and pick the raw-photo folder
+(the one the report's relative paths are based on, or its parent — the server
+also tries one level down). This is stored as `externalPhotoRoot` in
+`userData/shell_settings.json` and is never bundled. `/api/photo?mode=thumb`
+serves a cached 320 px JPEG; `mode=full` serves the original file.
+
 ## 4. Build
 
 ```bash

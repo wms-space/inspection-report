@@ -123,12 +123,22 @@ def main():
         print(f'  {"PASS" if ok else "FAIL"}  3D model served ({len(body)/1048576:.1f} MB)')
         checks.append(ok)
 
-        # 4) /api/photo now resolves the downsampled photo set (previous bug:
-        #    server looked in www/photos but data lives in source_images/)
-        st, body = get(base, '/api/photo?rel=' + urllib.request.quote(
-            next((p.name for p in (DATA/'source_images').glob('*.JPG')), 'x.jpg')))
+        # 4) /api/photo resolves the downsampled photo set; mode=thumb serves a
+        #    cached 320px thumbnail while mode=full serves the original.
+        relname = next((p.name for p in (DATA/'source_images').glob('*.JPG')), 'x.jpg')
+        q = urllib.request.quote(relname)
+        st, body = get(base, '/api/photo?rel=' + q)
         ok = st == 200 and body[:2] == b'\xff\xd8'   # real JPEG, not SVG placeholder
         print(f'  {"PASS" if ok else "FAIL"}  /api/photo returns a real image')
+        checks.append(ok)
+
+        st_t, thumb = get(base, '/api/photo?rel=' + q + '&mode=thumb')
+        st_f, full = get(base, '/api/photo?rel=' + q + '&mode=full')
+        ok = (st_t == 200 and st_f == 200
+              and thumb[:2] == b'\xff\xd8' and full[:2] == b'\xff\xd8'
+              and 0 < len(thumb) < len(full))
+        print(f'  {"PASS" if ok else "FAIL"}  /api/photo mode=thumb thumbnail '
+              f'({len(thumb)} B) < mode=full ({len(full)} B)')
         checks.append(ok)
 
         return 0 if all(checks) else 1

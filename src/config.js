@@ -52,4 +52,31 @@ function clearDataRoot(paths) {
   fs.writeFileSync(paths.settingsFile, JSON.stringify(s, null, 2));
 }
 
-module.exports = { resolvePaths, readSettings, readDataRoot, writeDataRoot, clearDataRoot };
+/* Optional external raw-photo directory (full-resolution originals). The shell
+ * ships no photos; when configured this directory is searched after the data
+ * directory's downsampled source_images/, so "full photo" links can resolve. */
+function readExternalPhotoRoot(paths) {
+  const s = readSettings(paths);
+  if (s.externalPhotoRoot && fs.existsSync(s.externalPhotoRoot)) return path.resolve(s.externalPhotoRoot);
+  return null;
+}
+
+function writeExternalPhotoRoot(paths, dir) {
+  const s = readSettings(paths);
+  s.externalPhotoRoot = path.resolve(dir);
+  fs.mkdirSync(paths.userData, { recursive: true });
+  fs.writeFileSync(paths.settingsFile, JSON.stringify(s, null, 2));
+  return s.externalPhotoRoot;
+}
+
+function clearExternalPhotoRoot(paths) {
+  const s = readSettings(paths);
+  delete s.externalPhotoRoot;
+  fs.mkdirSync(paths.userData, { recursive: true });
+  fs.writeFileSync(paths.settingsFile, JSON.stringify(s, null, 2));
+}
+
+module.exports = {
+  resolvePaths, readSettings, readDataRoot, writeDataRoot, clearDataRoot,
+  readExternalPhotoRoot, writeExternalPhotoRoot, clearExternalPhotoRoot,
+};

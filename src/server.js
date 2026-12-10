@@ -7,7 +7,9 @@
  *   - /api/get_audit, /api/save_audit -> userData (writable, v2 schema only)
  *   - /api/audit_version   -> lightweight polling for audit_sync.js
  *   - /api/photo           -> dataRoot/source_images or dataRoot/photos,
- *                             an optional external photo root, or a placeholder
+ *                             then external photo root(s), or a placeholder;
+ *                             mode=thumb serves a cached 320px JPEG,
+ *                             mode=full serves the original
  *   - /api/status, /api/recompute_reports -> status / safe no-op
  *   - no dataRoot configured -> built-in guide page
  */
@@ -15,6 +17,7 @@
 
 const http = require('http');
 const fs = require('fs');
+const crypto = require('crypto');
 const fsp = fs.promises;
 const path = require('path');
 const url = require('url');
@@ -72,6 +75,16 @@ const GUIDE_HTML = `<!DOCTYPE html>
     } catch (e) { m.textContent = String(e); }
   });
 </script></body></html>`;
+
+/* Electron nativeImage is only available in the main process. When absent
+ * (plain-node tests) thumbnail generation falls back to serving the original. */
+let _nativeImage;
+function getNativeImage() {
+  if (_nativeImage !== undefined) return _nativeImage;
+  try { _nativeImage = require('electron').nativeImage || null; }
+  catch (_) { _nativeImage = null; }
+  return _nativeImage;
+}
 
 function safeJoin(root, rel) {
   if (!root) return null;
@@ -163,6 +176,7 @@ class LocalServer {
     this.port = 0;
     this.dataRoot = null;       // user-selected runtime data directory
     this.externalRoot = null;   // optional extra raw-photo root
+    this.externalBases = [];    // roots searched for external photos
   }
 
   async init() {
@@ -171,7 +185,7 @@ class LocalServer {
     try {
       const s = JSON.parse(await fsp.readFile(this.paths.settingsFile, 'utf-8'));
       if (s.dataRoot && fs.existsSync(s.dataRoot)) this.dataRoot = path.resolve(s.dataRoot);
-      if (s.externalPhotoRoot && fs.existsSync(s.externalPhotoRoot)) this.externalRoot = s.externalPhotoRoot;
+      if (s.externalPhotoRoot && fs.existsSync(s.externalPhotoRoot)) this.setExternalRoot(s.externalPhotoRoot);
     } catch (_) { /* first run */ }
     try { await fsp.access(this.paths.auditFile); }
     catch (_) { await fsp.writeFile(this.paths.auditFile, JSON.stringify(EMPTY_AUDIT(), null, 2)); }
@@ -180,6 +194,42 @@ class LocalServer {
   setDataRoot(dir) {
     this.dataRoot = dir ? path.resolve(dir) : null;
     return this.dataRoot;
+  }
+
+  /** External raw-photo root. Accepts either the exact base used by the
+   *  report's `rel` paths, or its parent (one sub-directory level is added
+   *  as a candidate so users can pick the top folder). */
+  setExternalRoot(dir) {
+    this.externalRoot = dir ? path.resolve(dir) : null;
+    this.externalBases = [];
+    if (!this.externalRoot) return null;
+    this.externalBases.push(this.externalRoot);
+    try {
+      for (const ent of fs.readdirSync(this.externalRoot, { withFileTypes: true })) {
+        if (ent.isDirectory() && this.externalBases.length < 24) {
+          this.externalBases.push(path.join(this.externalRoot, ent.name));
+        }
+      }
+    } catch (_) { /* unreadable -> only the root itself */ }
+    return this.externalRoot;
+  }
+
+  /** Cached 320px JPEG thumbnail for a photo file (null -> serve original). */
+  async thumbnailPath(target) {
+    const ni = getNativeImage();
+    if (!ni) return null;
+    const key = crypto.createHash('sha1').update(target).digest('hex');
+    const out = path.join(this.paths.thumbDir, key + '.jpg');
+    try { await fsp.access(out); return out; } catch (_) { /* not cached */ }
+    try {
+      const img = ni.createFromPath(target);
+      if (!img || img.isEmpty()) return null;
+      const size = img.getSize();
+      const width = Math.min(320, size.width || 320);
+      const buf = img.resize({ width, quality: 'good' }).toJPEG(78);
+      await fsp.writeFile(out, buf);
+      return out;
+    } catch (_) { return null; }
   }
 
   async readAudit() {
@@ -203,9 +253,9 @@ class LocalServer {
         if (p) { try { const st = await fsp.stat(p); if (st.isFile()) return p; } catch (_) {} }
       }
     }
-    // 2) optional external raw-photo root (user-selected, never bundled)
-    if (this.externalRoot) {
-      const ext = safeJoin(this.externalRoot, rel);
+    // 2) optional external raw-photo root(s) (user-selected, never bundled)
+    for (const base of this.externalBases) {
+      const ext = safeJoin(base, rel);
       if (ext) { try { const st = await fsp.stat(ext); if (st.isFile()) return ext; } catch (_) {} }
     }
     return null;
@@ -262,6 +312,7 @@ class LocalServer {
 
     if (p === '/api/photo') {
       const rel = decodeURIComponent(u.query.rel || '');
+      const mode = String(u.query.mode || 'thumb').toLowerCase();
       const target = await this.photoTarget(rel);
       if (!target) {
         res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-cache' });
@@ -270,6 +321,10 @@ class LocalServer {
           + '<text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" '
           + 'font-family="sans-serif" font-size="12" fill="#66788f">Photo not in data directory</text></svg>');
         return;
+      }
+      if (mode !== 'full') {
+        const thumb = await this.thumbnailPath(target);
+        if (thumb) return serveStatic(res, req, thumb);
       }
       return serveStatic(res, req, target);
     }

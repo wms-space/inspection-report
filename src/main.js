@@ -7,7 +7,8 @@
 const { app, BrowserWindow, Menu, dialog, shell, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { resolvePaths, readDataRoot, writeDataRoot, clearDataRoot } = require('./config');
+const { resolvePaths, readDataRoot, writeDataRoot, clearDataRoot,
+        writeExternalPhotoRoot, clearExternalPhotoRoot } = require('./config');
 const { LocalServer } = require('./server');
 
 let win = null;
@@ -61,6 +62,29 @@ async function chooseDataDir(paths) {
   return true;
 }
 
+/** Let the user pick the optional full-resolution photo directory. The
+ *  report's photo links use paths relative to a sub-folder of this directory;
+ *  the server also tries one level down, so either the exact base or its
+ *  parent works. */
+async function choosePhotoDir(paths) {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Select original photo directory (optional)',
+    properties: ['openDirectory'],
+    message: 'Folder containing the full-resolution photos referenced by the report. '
+           + 'Needs to be reachable at runtime; not copied into the data directory.',
+  });
+  if (r.canceled || !r.filePaths[0]) return false;
+  const dir = r.filePaths[0];
+  const root = writeExternalPhotoRoot(paths, dir);
+  if (server) server.setExternalRoot(root);
+  dialog.showMessageBox(win, {
+    type: 'info', message: 'Original photo directory set',
+    detail: dir + '\n\nReopen a photo (or reload) to use full-resolution images.',
+    buttons: ['OK'],
+  });
+  return true;
+}
+
 function buildMenu(paths) {
   const go = (p) => () => { if (win) win.loadURL(baseURL + p); };
   const template = [
@@ -81,6 +105,12 @@ function buildMenu(paths) {
             clearDataRoot(paths);
             if (server) server.setDataRoot(null);
             if (win) win.loadURL(baseURL + '/');
+          } },
+        { type: 'separator' },
+        { label: 'Select original photo directory…', click: () => choosePhotoDir(paths) },
+        { label: 'Clear original photo directory', click: () => {
+            clearExternalPhotoRoot(paths);
+            if (server) server.setExternalRoot(null);
           } },
         { type: 'separator' },
         { label: 'Open user data folder', click: () => shell.openPath(paths.userData) },
@@ -152,6 +182,7 @@ async function main() {
   ipcMain.handle('shell:info', () => ({ baseURL, packaged: paths.packaged,
     dataRoot: readDataRoot(paths), userData: paths.userData, platform: process.platform }));
   ipcMain.handle('shell:choose-data-dir', () => chooseDataDir(paths));
+  ipcMain.handle('shell:choose-photo-dir', () => choosePhotoDir(paths));
   ipcMain.handle('shell:open-data-dir', () => shell.openPath(paths.userData));
 
   Menu.setApplicationMenu(buildMenu(paths));
