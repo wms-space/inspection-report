@@ -1,6 +1,6 @@
 {
   "name": "inspection-report-shell",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Cross-platform desktop viewer shell for inspection dashboards (Electron).",
   "main": "src/main.js",
